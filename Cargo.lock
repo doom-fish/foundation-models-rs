@@ -8,7 +8,7 @@ version = "0.5.0"
 
 [[package]]
 name = "foundation-models"
-version = "0.12.3"
+version = "0.12.4"
 dependencies = [
  "doom-fish-utils",
  "pollster",

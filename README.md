@@ -43,7 +43,7 @@ after you set it.
 
 ```toml
 [dependencies]
-foundation-models = { version = "0.12.3", features = ["macos_26_0"] }
+foundation-models = { version = "0.12.4", features = ["macos_26_0"] }
 ```
 
 ## Async API
@@ -53,7 +53,7 @@ work with any async runtime (Tokio, async-std, smol, pollster, …):
 
 ```toml
 [dependencies]
-foundation-models = { version = "0.12.3", features = ["macos_26_0", "async"] }
+foundation-models = { version = "0.12.4", features = ["macos_26_0", "async"] }
 ```
 
 ```rust,no_run

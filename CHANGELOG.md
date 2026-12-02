@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.4] - 2026-12-02
+
 ### Added
 
 - `GenerationOptions::with_tool_calling_mode` sets `ToolCallingMode` on macOS 27.0. An unset mode keeps the model default.
