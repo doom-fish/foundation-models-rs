@@ -24,6 +24,21 @@ Safe, idiomatic Rust bindings for Apple's [FoundationModels](https://developer.a
 - Apple Intelligence enabled in System Settings
 - Apple Silicon
 
+Build a macOS binary that uses this crate with a deployment target of macOS 26.0 or later. The
+Swift bridge uses Swift concurrency. Rust builds binaries for macOS 11.0 on Apple silicon and for
+macOS 10.12 on `x86_64` by default. With these targets, the binary loads the Swift runtime
+through `@rpath` and stops at launch with an error such as
+`Library not loaded: @rpath/libswift_Concurrency.dylib`. Set `MACOSX_DEPLOYMENT_TARGET=26.0` in
+the environment, or set it for the project in `.cargo/config.toml`:
+
+```toml
+[env]
+MACOSX_DEPLOYMENT_TARGET = "26.0"
+```
+
+Cargo does not link the binary again when only this variable changes, so run `cargo clean`
+after you set it.
+
 ## Installation
 
 ```toml

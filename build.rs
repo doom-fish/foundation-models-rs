@@ -186,17 +186,12 @@ fn link_swift_bridge(swift_bin_dir: &str) {
     // Add rpath for Swift runtime libraries
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 
-    // Add rpath + link search paths for the Xcode Swift runtime. Static Swift
-    // package archives carry autolink metadata for `swiftCore` /
-    // `swift_Concurrency`, but `rustc` does not add the Xcode runtime search
-    // paths automatically.
     match Command::new("xcode-select").arg("-p").output() {
         Ok(output) if output.status.success() => {
             let xcode_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            let swift_root = format!("{xcode_path}/Toolchains/XcodeDefault.xctoolchain/usr/lib");
-            let swift_rpath = format!("{swift_root}/swift/macosx");
-            println!("cargo:rustc-link-arg=-Wl,-rpath,{swift_rpath}");
-            println!("cargo:rustc-link-search=native={swift_rpath}");
+            let swift_lib_path =
+                format!("{xcode_path}/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/macosx");
+            println!("cargo:rustc-link-search=native={swift_lib_path}");
             if let Some(sdk_root) = detect_sdk_root() {
                 println!("cargo:rustc-link-search=native={sdk_root}/usr/lib/swift");
             }
@@ -205,17 +200,17 @@ fn link_swift_bridge(swift_bin_dir: &str) {
         }
         Ok(output) => {
             println!(
-                "cargo:warning=`xcode-select -p` exited non-zero (status={:?}); \
-                 the Swift Concurrency rpath will not be baked in. Install the \
-                 full Xcode (not just Command Line Tools), or set DEVELOPER_DIR.",
+                "cargo:warning=`xcode-select -p` exited with status {:?}. \
+                 The linker will not find the Swift compatibility libraries of the Xcode toolchain. \
+                 Install the full Xcode or set DEVELOPER_DIR.",
                 output.status.code()
             );
         }
         Err(err) => {
             println!(
-                "cargo:warning=`xcode-select` could not be invoked ({err}); \
-                 the Swift Concurrency rpath will not be baked in. Install Xcode \
-                 and ensure xcode-select is on PATH."
+                "cargo:warning=Could not run `xcode-select` ({err}). \
+                 The linker will not find the Swift compatibility libraries of the Xcode toolchain. \
+                 Install Xcode and add xcode-select to PATH."
             );
         }
     }
