@@ -365,7 +365,6 @@ fn requested_doc_names_absent_from_sdk() {
     for name in [
         "PromptTag",
         "Conversation",
-        "ToolCallingMode",
         "SystemPrompt",
         "Examples",
         "LanguageModelInputContent",

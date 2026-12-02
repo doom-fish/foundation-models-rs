@@ -236,7 +236,8 @@ public func fm_session_stream_request_json(
                             let payload = BridgeStructuredStreamSnapshot(
                                 content: BridgeGeneratedContent(json: snapshot.content.jsonString, generationID: nil),
                                 rawContent: BridgeGeneratedContent(json: snapshot.rawContent.jsonString, generationID: nil),
-                                isComplete: snapshot.content.isComplete
+                                isComplete: snapshot.content.isComplete,
+                                usage: bridgeStreamUsage(from: snapshot)
                             )
                             callback(context, ffiString(try encodeBridge(payload)), false, FM_OK)
                         }

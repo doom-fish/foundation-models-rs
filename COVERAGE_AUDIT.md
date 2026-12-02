@@ -6,7 +6,7 @@ GAPS: 0
 EXEMPT: 114
 COVERAGE_PCT: 100%
 
-Earlier revisions of this audit missed `SystemLanguageModel.contextSize` and the instructions, tools, schema and transcript overloads of `tokenCount(for:)`, so their 100% figure was overstated. Those five symbols are now counted and wrapped. The audit covers the macOS 26.5 SDK only; the macOS 27.0 additions (`PrivateCloudComputeLanguageModel`, `LanguageModelError`, `ImageAttachment`, `ReasoningLevel`, `LanguageModelExecutor`, `ToolCallingMode`) are not wrapped.
+Earlier revisions did not count `SystemLanguageModel.contextSize` or the four overloads of `tokenCount(for:)`. The current audit counts all five symbols, and the crate wraps them. The totals cover the macOS 26.5 SDK only. See [`COVERAGE.md`](COVERAGE.md) for the macOS 27.0 bindings.
 
 Methodology: counted non-macro public class/struct/enum/protocol/func/var/typealias declarations plus public initializers from `FoundationModels.swiftinterface`; initializers are included because they are user-facing constructors. Excluded the framework's 4 public macros from the totals because the audit brief scoped counting to those declaration kinds.
 

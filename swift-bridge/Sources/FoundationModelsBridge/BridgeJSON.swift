@@ -43,10 +43,17 @@ struct BridgeSampling: Codable {
     var seed: UInt64?
 }
 
+enum BridgeToolCallingMode: String, Codable {
+    case allowed
+    case required
+    case disallowed
+}
+
 struct BridgeGenerationOptions: Codable {
     var temperature: Double?
     var maximumResponseTokens: Int?
     var sampling: BridgeSampling?
+    var toolCallingMode: BridgeToolCallingMode?
 }
 
 struct BridgeResponseRequest: Codable {
@@ -73,6 +80,7 @@ struct BridgeStructuredResponse: Encodable {
 struct BridgeTextStreamSnapshot: Encodable {
     let kind: String = "text"
     let content: String
+    let usage: BridgeStreamUsage?
 }
 
 struct BridgeStructuredStreamSnapshot: Encodable {
@@ -80,6 +88,24 @@ struct BridgeStructuredStreamSnapshot: Encodable {
     let content: BridgeGeneratedContent
     let rawContent: BridgeGeneratedContent
     let isComplete: Bool
+    let usage: BridgeStreamUsage?
+}
+
+struct BridgeStreamUsage: Encodable {
+    struct Input: Encodable {
+        let totalTokenCount: Int
+        let cachedTokenCount: Int
+    }
+
+    struct Output: Encodable {
+        let totalTokenCount: Int
+        let reasoningTokenCount: Int
+    }
+
+    let input: Input
+    let output: Output
+    let totalTokenCount: Int
+    let metadata: [String: String]
 }
 
 struct BridgeToolSpec: Codable {
@@ -270,11 +296,56 @@ func buildOptions(from bridge: BridgeGenerationOptions?) throws -> GenerationOpt
         sampling = nil
     }
 
-    return GenerationOptions(
+    let options = GenerationOptions(
         sampling: sampling,
         temperature: bridge.temperature,
         maximumResponseTokens: bridge.maximumResponseTokens
     )
+    guard bridge.toolCallingMode != nil else {
+        return options
+    }
+
+    #if FOUNDATION_MODELS_HAS_MACOS27_SDK
+    if #available(macOS 27.0, *), let mode = bridge.toolCallingMode {
+        var options = options
+        switch mode {
+        case .allowed:
+            options.toolCallingMode = .allowed
+        case .required:
+            options.toolCallingMode = .required
+        case .disallowed:
+            options.toolCallingMode = .disallowed
+        }
+        return options
+    }
+    #endif
+    throw NSError(domain: "fm-bridge", code: Int(FM_MODEL_UNAVAILABLE), userInfo: [
+        NSLocalizedDescriptionKey: "Tool calling mode requires the macOS 27.0 SDK and runtime"
+    ])
+}
+
+@available(macOS 26.0, *)
+func bridgeStreamUsage<Content: Generable>(
+    from snapshot: LanguageModelSession.ResponseStream<Content>.Snapshot
+) -> BridgeStreamUsage? {
+    #if FOUNDATION_MODELS_HAS_MACOS27_SDK
+    if #available(macOS 27.0, *) {
+        let usage = snapshot.usage
+        return BridgeStreamUsage(
+            input: .init(
+                totalTokenCount: usage.input.totalTokenCount,
+                cachedTokenCount: usage.input.cachedTokenCount
+            ),
+            output: .init(
+                totalTokenCount: usage.output.totalTokenCount,
+                reasoningTokenCount: usage.output.reasoningTokenCount
+            ),
+            totalTokenCount: usage.totalTokenCount,
+            metadata: usage.metadata.mapValues(\.jsonString)
+        )
+    }
+    #endif
+    return nil
 }
 
 @available(macOS 26.0, *)

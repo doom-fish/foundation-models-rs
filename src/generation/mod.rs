@@ -1,6 +1,7 @@
 //! Knobs that control how the model produces text.
 
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 
 use crate::error::FMError;
 use crate::ffi;
@@ -21,6 +22,15 @@ pub enum SamplingMode {
     TopP(f64),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCallingMode {
+    Allowed,
+    Required,
+    Disallowed,
+}
+
 /// Generation knobs. All fields are optional; unset fields keep the model's
 /// defaults.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -29,6 +39,7 @@ pub struct GenerationOptions {
     max_tokens: Option<u32>,
     sampling: SamplingMode,
     sampling_seed: Option<u64>,
+    tool_calling_mode: Option<ToolCallingMode>,
 }
 
 impl GenerationOptions {
@@ -40,6 +51,7 @@ impl GenerationOptions {
             max_tokens: None,
             sampling: SamplingMode::Default,
             sampling_seed: None,
+            tool_calling_mode: None,
         }
     }
 
@@ -72,6 +84,12 @@ impl GenerationOptions {
         self
     }
 
+    #[must_use]
+    pub const fn with_tool_calling_mode(mut self, mode: ToolCallingMode) -> Self {
+        self.tool_calling_mode = Some(mode);
+        self
+    }
+
     /// Sampling temperature, if explicitly set.
     #[must_use]
     pub const fn temperature(self) -> Option<f64> {
@@ -94,6 +112,11 @@ impl GenerationOptions {
     #[must_use]
     pub const fn sampling_seed(self) -> Option<u64> {
         self.sampling_seed
+    }
+
+    #[must_use]
+    pub const fn tool_calling_mode(self) -> Option<ToolCallingMode> {
+        self.tool_calling_mode
     }
 
     pub(crate) fn validate(self) -> Result<Self, FMError> {
@@ -143,6 +166,9 @@ impl GenerationOptions {
         if let Some(seed) = self.sampling_seed {
             map.insert("randomSeed".into(), Value::from(seed));
         }
+        if let Some(mode) = self.tool_calling_mode {
+            map.insert("toolCallingMode".into(), json!(mode));
+        }
         match self.sampling {
             SamplingMode::Default | SamplingMode::Greedy => {}
             SamplingMode::TopK(k) => {
@@ -175,6 +201,9 @@ impl GenerationOptions {
                 .and_then(|tokens| u32::try_from(tokens).ok()),
             sampling,
             sampling_seed: map.get("randomSeed").and_then(Value::as_u64),
+            tool_calling_mode: map
+                .get("toolCallingMode")
+                .and_then(|mode| ToolCallingMode::deserialize(mode).ok()),
         }
     }
 }

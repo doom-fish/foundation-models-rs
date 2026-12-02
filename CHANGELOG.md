@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `GenerationOptions::with_tool_calling_mode` sets `ToolCallingMode` on macOS 27.0. An unset mode keeps the model default.
+- `LanguageModelSession` can report token counts and metadata for text and structured stream snapshots on macOS 27.0.
+
 ### Fixed
 
 - The README tells how to build a binary for macOS 26.0. The Swift bridge uses Swift concurrency for `LanguageModelSession` responses, `SystemLanguageModel` token counts, and adapter compilation, which have no completion-handler form. With the default targets, macOS 11.0 on Apple silicon and macOS 10.12 on `x86_64`, the binary loads `libswift_Concurrency` through `@rpath` and stops at launch ([doom-fish/screencapturekit-rs#171](https://github.com/doom-fish/screencapturekit-rs/issues/171)).

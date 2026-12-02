@@ -203,7 +203,10 @@ func streamTextResponse(
 ) async -> Bool {
     do {
         for try await snapshot in stream {
-            let payload = BridgeTextStreamSnapshot(content: snapshot.content)
+            let payload = BridgeTextStreamSnapshot(
+                content: snapshot.content,
+                usage: bridgeStreamUsage(from: snapshot)
+            )
             callback(context, ffiString(try encodeBridge(payload)), false, FM_OK)
         }
         let cancelled = Task.isCancelled
