@@ -96,7 +96,7 @@ pub use error::{
     AdapterAssetErrorContext, ErrorMessage, FMError, GenerationErrorContext, Refusal,
     SchemaErrorContext, ToolCallError, Unavailability,
 };
-pub use generation::{GenerationOptions, SamplingMode};
+pub use generation::{GenerationOptions, SamplingMode, ToolCallingMode};
 pub use model::{
     Adapter, Availability, ConfiguredSystemLanguageModel, Guardrails, SystemLanguageModel, UseCase,
 };
@@ -110,7 +110,8 @@ pub use schema::{
 };
 pub use session::{
     FeedbackAttachmentRequest, FeedbackIssue, FeedbackIssueCategory, FeedbackSentiment,
-    LanguageModelSession, SessionBuilder, SessionResponse, StreamEvent, StructuredStreamEvent,
+    LanguageModelSession, SessionBuilder, SessionResponse, StreamEvent, StreamInputUsage,
+    StreamOutputUsage, StreamSnapshot, StreamSnapshotEvent, StreamUsage, StructuredStreamEvent,
     StructuredStreamSnapshot,
 };
 pub use tool::{Tool, ToolOutput, ToolSpec};
@@ -129,7 +130,7 @@ pub mod prelude {
         AdapterAssetErrorContext, ErrorMessage, FMError, GenerationErrorContext, Refusal,
         SchemaErrorContext, ToolCallError, Unavailability,
     };
-    pub use crate::generation::{GenerationOptions, SamplingMode};
+    pub use crate::generation::{GenerationOptions, SamplingMode, ToolCallingMode};
     pub use crate::model::{
         Adapter, Availability, ConfiguredSystemLanguageModel, Guardrails, SystemLanguageModel,
         UseCase,
@@ -144,7 +145,8 @@ pub mod prelude {
     };
     pub use crate::session::{
         FeedbackAttachmentRequest, FeedbackIssue, FeedbackIssueCategory, FeedbackSentiment,
-        LanguageModelSession, SessionBuilder, SessionResponse, StreamEvent, StructuredStreamEvent,
+        LanguageModelSession, SessionBuilder, SessionResponse, StreamEvent, StreamInputUsage,
+        StreamOutputUsage, StreamSnapshot, StreamSnapshotEvent, StreamUsage, StructuredStreamEvent,
         StructuredStreamSnapshot,
     };
     pub use crate::tool::{Tool, ToolOutput, ToolSpec};

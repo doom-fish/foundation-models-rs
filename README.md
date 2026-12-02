@@ -153,6 +153,20 @@ Tool handlers run on a dispatch queue rather than on Swift's cooperative
 thread pool, so a handler may block or call a synchronous `respond`. The Swift
 session owns its tools and keeps them alive for as long as it can call them.
 
+## macOS 27.0 APIs
+
+Use `GenerationOptions::with_tool_calling_mode` with `ToolCallingMode::Allowed`,
+`ToolCallingMode::Required`, or `ToolCallingMode::Disallowed` to set the tool mode
+for a request. Leave the mode unset to use the model default. An explicit mode
+returns `FMError::ModelUnavailable` without the macOS 27.0 SDK and runtime.
+
+Use `LanguageModelSession::stream_snapshots` for full text snapshots.
+Use `LanguageModelSession::stream_generated_snapshots` for structured snapshots.
+Each `StreamSnapshot` has an optional `usage` value with input, output, cached,
+and reasoning token counts. The values in `metadata_json` are JSON strings.
+Usage is `None` if the SDK or runtime is older than macOS 27.0.
+Build with the `macos_26_0` feature and the macOS 27.0 SDK for these APIs.
+
 ## Structured generation
 
 ```rust,no_run
@@ -224,7 +238,7 @@ cargo run --example 07_schema_surface --features macos_26_0
 - Text streams deliver `StreamEvent::Chunk` deltas cut from the full snapshot on UTF-8 boundaries, so concatenating them reproduces the reply even when a grapheme cluster grows across snapshots (ZWJ emoji, skin tones, combining marks). If the model rewrites text it already streamed, `StreamEvent::Replace` carries the whole new text.
 - `GeneratedContent::generation_id()` returns the attached `GenerationId`. It owns the Swift `GenerationID` it names, which the bridge releases when the last clone is dropped; `best_effort_string()` and `Display` give its description. A `Refusal` taken from an error owns its Swift refusal the same way.
 - Typed generation/schema/adapter error metadata plus refusal helpers are available through `FMError::{generation_error_context, adapter_asset_error_context, schema_error_context, recovery_suggestion, failure_reason, refusal, tool_call_error}`.
-- Xcode 26.5's `FoundationModels.swiftinterface` does **not** expose standalone `PromptTag`, `Conversation`, `ToolCallingMode`, `SystemPrompt`, `Examples`, `LanguageModelInputContent`, `LanguageModelOutputContent`, or `Streaming` symbols; see [`COVERAGE.md`](COVERAGE.md) for the audited matrix.
+- The macOS 27.0 SDK does not expose standalone `PromptTag`, `Conversation`, `SystemPrompt`, `Examples`, `LanguageModelInputContent`, `LanguageModelOutputContent`, or `Streaming` symbols. See [`COVERAGE.md`](COVERAGE.md) for the audited matrix.
 
 ## License
 

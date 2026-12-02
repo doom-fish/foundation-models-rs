@@ -2,13 +2,14 @@
 
 use core::ffi::{c_char, c_void};
 use core::ptr;
-use std::ffi::CString;
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use doom_fish_utils::panic_safe::{catch_user_panic, catch_user_panic_result};
-use serde::Deserialize;
-use serde_json::json;
+use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::{json, Value};
 
 use crate::content::{BridgeGeneratedContent, GeneratedContent};
 use crate::error::{bridge_text_result, from_swift_message, take_bridge_string, FMError};
@@ -221,6 +222,30 @@ impl LanguageModelSession {
         include_schema_in_prompt: bool,
         options: GenerationOptions,
     ) -> Result<String, FMError> {
+        if options.tool_calling_mode().is_some() {
+            let root: Value = serde_json::from_str(schema).map_err(|error| FMError::Unknown {
+                code: ffi::status::UNKNOWN,
+                message: format!("schema JSON is not valid: {error}").into(),
+            })?;
+            let schema_json = json!({ "root": root }).to_string();
+            let payload = generation_request_json(
+                &Prompt::from(prompt),
+                options,
+                Some(&schema_json),
+                include_schema_in_prompt,
+            )?;
+            let response: SessionResponse<GeneratedContent> =
+                wait_for_bridge(|context, callback| unsafe {
+                    ffi::fm_session_respond_request_json(
+                        self.ptr,
+                        payload.as_ptr(),
+                        context,
+                        callback,
+                    )
+                })?;
+            return response.content.json_string();
+        }
+
         let prompt_c = CString::new(prompt)
             .map_err(|e| FMError::InvalidArgument(format!("prompt NUL byte: {e}").into()))?;
         let schema_c = CString::new(schema)
@@ -487,7 +512,7 @@ impl LanguageModelSession {
         schema: &GenerationSchema,
         include_schema_in_prompt: bool,
         options: GenerationOptions,
-        on_event: F,
+        mut on_event: F,
     ) -> Result<(), FMError>
     where
         P: ToPrompt,
@@ -496,9 +521,56 @@ impl LanguageModelSession {
         let prompt = prompt.to_prompt()?;
         let payload =
             respond_request_json(&prompt, options, Some(schema), include_schema_in_prompt)?;
+        self.stream_snapshot_request::<BridgeStructuredSnapshot, _>(&payload, move |event| {
+            on_event(match event {
+                StreamSnapshotEvent::Snapshot(snapshot) => {
+                    StructuredStreamEvent::Snapshot(snapshot.content)
+                }
+                StreamSnapshotEvent::Done => StructuredStreamEvent::Done,
+                StreamSnapshotEvent::Error(error) => StructuredStreamEvent::Error(error),
+            });
+        })
+    }
+
+    pub fn stream_snapshots<F>(
+        &self,
+        prompt: &str,
+        options: GenerationOptions,
+        on_event: F,
+    ) -> Result<(), FMError>
+    where
+        F: FnMut(StreamSnapshotEvent<String>) + Send + 'static,
+    {
+        let payload = respond_request_json(&Prompt::from(prompt), options, None, true)?;
+        self.stream_snapshot_request::<BridgeTextStreamSnapshot, _>(&payload, on_event)
+    }
+
+    pub fn stream_generated_snapshots<P, F>(
+        &self,
+        prompt: P,
+        schema: &GenerationSchema,
+        include_schema_in_prompt: bool,
+        options: GenerationOptions,
+        on_event: F,
+    ) -> Result<(), FMError>
+    where
+        P: ToPrompt,
+        F: FnMut(StreamSnapshotEvent<StructuredStreamSnapshot>) + Send + 'static,
+    {
+        let prompt = prompt.to_prompt()?;
+        let payload =
+            respond_request_json(&prompt, options, Some(schema), include_schema_in_prompt)?;
+        self.stream_snapshot_request::<BridgeStructuredSnapshot, _>(&payload, on_event)
+    }
+
+    fn stream_snapshot_request<S, F>(&self, payload: &CStr, on_event: F) -> Result<(), FMError>
+    where
+        S: BridgeSnapshot,
+        F: FnMut(StreamSnapshotEvent<S::Content>) + Send + 'static,
+    {
         let (done_tx, done_rx) = mpsc::channel::<Result<(), FMError>>();
-        let state = Arc::new(StructuredStreamState {
-            inner: Mutex::new(StructuredStreamInner {
+        let state = Arc::new(SnapshotStreamState {
+            inner: Mutex::new(SnapshotStreamInner {
                 on_event: Box::new(on_event),
                 done_tx: Some(done_tx),
             }),
@@ -509,7 +581,7 @@ impl LanguageModelSession {
                 self.ptr,
                 payload.as_ptr(),
                 context,
-                structured_stream_trampoline,
+                snapshot_stream_trampoline::<S>,
             )
         });
         let result = done_rx
@@ -729,6 +801,48 @@ pub enum StructuredStreamEvent {
     Error(FMError),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+#[serde(rename_all = "camelCase")]
+pub struct StreamInputUsage {
+    pub total_token_count: i64,
+    pub cached_token_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+#[serde(rename_all = "camelCase")]
+pub struct StreamOutputUsage {
+    pub total_token_count: i64,
+    pub reasoning_token_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+#[serde(rename_all = "camelCase")]
+pub struct StreamUsage {
+    pub input: StreamInputUsage,
+    pub output: StreamOutputUsage,
+    pub total_token_count: i64,
+    #[serde(rename = "metadata")]
+    pub metadata_json: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StreamSnapshot<T> {
+    pub content: T,
+    pub usage: Option<StreamUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum StreamSnapshotEvent<T> {
+    Snapshot(StreamSnapshot<T>),
+    Done,
+    Error(FMError),
+}
+
 /// One feedback issue category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeedbackIssueCategory {
@@ -866,17 +980,68 @@ struct BridgeStructuredSnapshot {
     raw_content: BridgeGeneratedContent,
     #[serde(rename = "isComplete")]
     is_complete: bool,
+    usage: Option<StreamUsage>,
 }
 
 #[derive(Debug, Deserialize)]
 struct BridgeTextStreamSnapshot {
     content: String,
+    usage: Option<StreamUsage>,
+}
+
+trait BridgeSnapshot: DeserializeOwned {
+    type Content;
+
+    fn into_snapshot(self) -> StreamSnapshot<Self::Content>;
+}
+
+impl BridgeSnapshot for BridgeStructuredSnapshot {
+    type Content = StructuredStreamSnapshot;
+
+    fn into_snapshot(self) -> StreamSnapshot<Self::Content> {
+        StreamSnapshot {
+            content: StructuredStreamSnapshot {
+                content_json: self.content.json,
+                raw_content_json: self.raw_content.json,
+                is_complete: self.is_complete,
+            },
+            usage: self.usage,
+        }
+    }
+}
+
+impl BridgeSnapshot for BridgeTextStreamSnapshot {
+    type Content = String;
+
+    fn into_snapshot(self) -> StreamSnapshot<Self::Content> {
+        StreamSnapshot {
+            content: self.content,
+            usage: self.usage,
+        }
+    }
 }
 
 pub(crate) fn respond_request_json(
     prompt: &Prompt,
     options: GenerationOptions,
     schema: Option<&GenerationSchema>,
+    include_schema_in_prompt: bool,
+) -> Result<CString, FMError> {
+    let include_schema_in_prompt = schema.map_or(include_schema_in_prompt, |schema| {
+        schema.effective_include_schema_in_prompt(include_schema_in_prompt)
+    });
+    generation_request_json(
+        prompt,
+        options,
+        schema.map(GenerationSchema::bridge_request_json),
+        include_schema_in_prompt,
+    )
+}
+
+fn generation_request_json(
+    prompt: &Prompt,
+    options: GenerationOptions,
+    schema_json: Option<&str>,
     include_schema_in_prompt: bool,
 ) -> Result<CString, FMError> {
     let options = options.validate()?;
@@ -894,17 +1059,15 @@ pub(crate) fn respond_request_json(
             "seed": options.sampling_seed(),
         }),
     };
-    let include_schema_in_prompt = schema.map_or(include_schema_in_prompt, |schema| {
-        schema.effective_include_schema_in_prompt(include_schema_in_prompt)
-    });
     let payload = serde_json::to_string(&json!({
         "prompt": prompt.to_bridge_value(),
         "options": {
             "temperature": options.temperature(),
             "maximumResponseTokens": options.maximum_response_tokens(),
             "sampling": sampling,
+            "toolCallingMode": options.tool_calling_mode(),
         },
-        "schemaJSON": schema.map(GenerationSchema::bridge_request_json),
+        "schemaJSON": schema_json,
         "includeSchemaInPrompt": include_schema_in_prompt,
     }))
     .map_err(|error| {
@@ -1166,20 +1329,20 @@ unsafe extern "C" fn json_text_stream_trampoline(
     }
 }
 
-type StructuredStreamCallback = Box<dyn FnMut(StructuredStreamEvent) + Send>;
+type SnapshotStreamCallback<T> = Box<dyn FnMut(StreamSnapshotEvent<T>) + Send>;
 
-struct StructuredStreamState {
-    inner: Mutex<StructuredStreamInner>,
+struct SnapshotStreamState<T> {
+    inner: Mutex<SnapshotStreamInner<T>>,
 }
 
-struct StructuredStreamInner {
-    on_event: StructuredStreamCallback,
+struct SnapshotStreamInner<T> {
+    on_event: SnapshotStreamCallback<T>,
     done_tx: Option<mpsc::Sender<Result<(), FMError>>>,
 }
 
-impl StructuredStreamInner {
-    fn emit(&mut self, event: StructuredStreamEvent) -> bool {
-        catch_user_panic_result("structured stream callback", || (self.on_event)(event)).is_some()
+impl<T> SnapshotStreamInner<T> {
+    fn emit(&mut self, event: StreamSnapshotEvent<T>) -> bool {
+        catch_user_panic_result("snapshot stream callback", || (self.on_event)(event)).is_some()
     }
 
     fn finish(&mut self, result: Result<(), FMError>) {
@@ -1189,11 +1352,16 @@ impl StructuredStreamInner {
     }
 
     fn fail(&mut self, error: FMError) {
-        self.emit(StructuredStreamEvent::Error(error.clone()));
+        self.emit(StreamSnapshotEvent::Error(error.clone()));
         self.finish(Err(error));
     }
 
-    fn deliver(&mut self, payload: Option<String>, done: bool, status: i32) {
+    fn deliver<S: BridgeSnapshot<Content = T>>(
+        &mut self,
+        payload: Option<String>,
+        done: bool,
+        status: i32,
+    ) {
         if self.done_tx.is_none() {
             return;
         }
@@ -1202,33 +1370,28 @@ impl StructuredStreamInner {
             return;
         }
         if let Some(payload) = payload {
-            let snapshot = match serde_json::from_str::<BridgeStructuredSnapshot>(&payload) {
+            let snapshot = match serde_json::from_str::<S>(&payload) {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
                     self.fail(FMError::DecodingFailure(error.to_string().into()));
                     return;
                 }
             };
-            let event = StructuredStreamEvent::Snapshot(StructuredStreamSnapshot {
-                content_json: snapshot.content.json,
-                raw_content_json: snapshot.raw_content.json,
-                is_complete: snapshot.is_complete,
-            });
-            if !self.emit(event) {
+            if !self.emit(StreamSnapshotEvent::Snapshot(snapshot.into_snapshot())) {
                 self.finish(Err(callback_panicked()));
                 return;
             }
         }
         if done {
-            self.emit(StructuredStreamEvent::Done);
+            self.emit(StreamSnapshotEvent::Done);
             self.finish(Ok(()));
         }
     }
 }
 
 // SAFETY: Same invariants as `json_text_stream_trampoline` above, but for
-// `StructuredStreamState`.
-unsafe extern "C" fn structured_stream_trampoline(
+// `SnapshotStreamState`.
+unsafe extern "C" fn snapshot_stream_trampoline<S: BridgeSnapshot>(
     context: *mut c_void,
     chunk: *mut c_char,
     done: bool,
@@ -1238,16 +1401,18 @@ unsafe extern "C" fn structured_stream_trampoline(
     if context.is_null() {
         return;
     }
-    let state = context.cast_const().cast::<StructuredStreamState>();
-    catch_user_panic("structured stream callback", || {
+    let state = context
+        .cast_const()
+        .cast::<SnapshotStreamState<S::Content>>();
+    catch_user_panic("snapshot stream callback", || {
         unsafe { &*state }
             .inner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .deliver(payload, done, status);
+            .deliver::<S>(payload, done, status);
     });
     if done || status != ffi::status::OK {
-        catch_user_panic("structured stream release", || unsafe {
+        catch_user_panic("snapshot stream release", || unsafe {
             drop(Arc::from_raw(state));
         });
     }
@@ -1459,14 +1624,16 @@ mod tests {
         let (done_tx, done_rx) = mpsc::channel();
         let snapshots = Arc::new(Mutex::new(0_usize));
         let counter = Arc::clone(&snapshots);
-        let state = Arc::new(StructuredStreamState {
-            inner: Mutex::new(StructuredStreamInner {
-                on_event: Box::new(move |event| {
-                    if let StructuredStreamEvent::Snapshot(snapshot) = event {
-                        *counter.lock().unwrap() += 1;
-                        assert!(snapshot.is_complete, "callback panicked on purpose");
-                    }
-                }),
+        let state = Arc::new(SnapshotStreamState {
+            inner: Mutex::new(SnapshotStreamInner {
+                on_event: Box::new(
+                    move |event: StreamSnapshotEvent<StructuredStreamSnapshot>| {
+                        if let StreamSnapshotEvent::Snapshot(snapshot) = event {
+                            *counter.lock().unwrap() += 1;
+                            assert!(snapshot.content.is_complete, "callback panicked on purpose");
+                        }
+                    },
+                ),
                 done_tx: Some(done_tx),
             }),
         });
@@ -1479,7 +1646,7 @@ mod tests {
             "isComplete": false,
         });
         unsafe {
-            structured_stream_trampoline(
+            snapshot_stream_trampoline::<BridgeStructuredSnapshot>(
                 context,
                 bridge_string(&partial.to_string()),
                 false,
@@ -1488,7 +1655,7 @@ mod tests {
         }
         assert_eq!(done_rx.recv().unwrap(), Err(callback_panicked()));
         unsafe {
-            structured_stream_trampoline(
+            snapshot_stream_trampoline::<BridgeStructuredSnapshot>(
                 context,
                 bridge_string(&partial.to_string()),
                 false,
@@ -1496,7 +1663,14 @@ mod tests {
             );
         }
         assert!(weak.upgrade().is_some());
-        unsafe { structured_stream_trampoline(context, ptr::null_mut(), true, ffi::status::OK) };
+        unsafe {
+            snapshot_stream_trampoline::<BridgeStructuredSnapshot>(
+                context,
+                ptr::null_mut(),
+                true,
+                ffi::status::OK,
+            );
+        };
         assert!(weak.upgrade().is_none());
         assert_eq!(*snapshots.lock().unwrap(), 1);
     }

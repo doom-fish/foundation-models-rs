@@ -268,8 +268,15 @@ func mapError(_ error: Error, lease: BridgeLease? = nil) -> (Int32, String) {
     if nsError.code == NSUserCancelledError {
         return (FM_CANCELLED, plainPayload(error.localizedDescription))
     }
-    if nsError.domain == "fm-bridge" && nsError.code == Int(FM_INVALID_ARGUMENT) {
-        return (FM_INVALID_ARGUMENT, plainPayload(error.localizedDescription))
+    if nsError.domain == "fm-bridge" {
+        switch nsError.code {
+        case Int(FM_INVALID_ARGUMENT):
+            return (FM_INVALID_ARGUMENT, plainPayload(error.localizedDescription))
+        case Int(FM_MODEL_UNAVAILABLE):
+            return (FM_MODEL_UNAVAILABLE, plainPayload(error.localizedDescription))
+        default:
+            break
+        }
     }
     return (FM_UNKNOWN, plainPayload(error.localizedDescription))
 }

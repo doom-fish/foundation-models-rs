@@ -60,6 +60,10 @@ fn configure_swift_version_defines(sdk_version: Option<u32>) -> Vec<String> {
         }
     }
 
+    if sdk_at_least(27) {
+        define_flags.push("-DFOUNDATION_MODELS_HAS_MACOS27_SDK".to_string());
+    }
+
     if !stubbed_features.is_empty() {
         warn_or_fail_for_stub_mode(sdk_version, &stubbed_features);
     }
